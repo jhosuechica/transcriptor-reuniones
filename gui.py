@@ -34,13 +34,14 @@ from collections.abc import Callable
 from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass, replace
 from pathlib import Path
-from tkinter import messagebox, ttk
+from tkinter import filedialog, messagebox, ttk
 
 import customtkinter as ctk
 
 import config
 import exporter
 import flujo
+import importar
 import merger
 import proceso
 import transcriber
@@ -360,6 +361,7 @@ class Aplicacion(ctk.CTk):
         self.cancelar = threading.Event()
         self.reuniones: dict[str, flujo.Reunion] = {}
         self.atajo: windows.Atajo | None = None
+        self.soltar: windows.SoltarArchivos | None = None
         self.dialogo_inicio: DialogoInicio | None = None
         self.indicador: Indicador | None = None
         self._avisados: set[str] = set()
@@ -373,6 +375,7 @@ class Aplicacion(ctk.CTk):
         self.refrescar()
         self._sondear()
         self._activar_atajo()
+        self.after(100, self._activar_soltar)
         # Lo creado hasta aquí dura toda la sesión: no hace falta revisarlo en
         # cada limpieza, que así es breve y no interrumpe la grabación.
         gc.collect()
@@ -447,8 +450,11 @@ class Aplicacion(ctk.CTk):
         self.boton_borrar = ctk.CTkButton(
             pie, text="Borrar", width=80, fg_color=GRIS, hover_color=ROJO_OSCURO,
             command=self.borrar)
+        self.boton_importar = ctk.CTkButton(
+            pie, text="Importar vídeo o audio", width=150, command=self.elegir_archivos)
         self.boton_titulo.pack(side="left")
         self.boton_borrar.pack(side="left", padx=8)
+        self.boton_importar.pack(side="right")
         self._estilo_lista()
 
         # Detalle
@@ -462,7 +468,8 @@ class Aplicacion(ctk.CTk):
         self.modelo = ctk.CTkOptionMenu(opciones, width=140, values=[AUTOMATICO],
                                         command=lambda _v: self._guardar_modelo())
         self.modelo.pack(side="left", padx=(6, 14))
-        ctk.CTkLabel(opciones, text="Personas, sin contarte").pack(side="left")
+        self.etiqueta_personas = ctk.CTkLabel(opciones, text="Personas, sin contarte")
+        self.etiqueta_personas.pack(side="left")
         self.personas = ctk.CTkOptionMenu(
             opciones, width=110, values=[AUTOMATICO, *map(str, range(1, 11))])
         self.personas.pack(side="left", padx=6)
@@ -855,12 +862,13 @@ class Aplicacion(ctk.CTk):
                 return
         self._mostrada = clave
         if r is None:
-            self.visor.mensaje("Todavía no hay grabaciones. Pulsa Grabar para empezar.")
+            self.visor.mensaje("Todavía no hay grabaciones. Pulsa Grabar para empezar, o "
+                               "suelta en la ventana un vídeo o un audio para transcribirlo.")
         elif r.carpeta == self.carpeta_activa:
             self.visor.mensaje("Grabando…")
         elif r.estado == flujo.TRANSCRITA:
             self.visor.mostrar(r.carpeta, r.duracion)
-        elif r.estado == flujo.GRABADA:
+        elif r.estado in (flujo.GRABADA, flujo.IMPORTADA):
             self.visor.mensaje("Pulsa Transcribir para obtener el texto.")
         else:
             self.visor.mensaje("La grabación no se cerró bien, pero el audio grabado hasta ese "
@@ -882,6 +890,10 @@ class Aplicacion(ctk.CTk):
         poner(self.boton_nombres, transcrita)
         poner(self.boton_exportar, transcrita)
         poner(self.boton_carpeta, r is not None)
+        # Al importar no hay micrófono propio: cuentan todos los que hablan.
+        self.etiqueta_personas.configure(
+            text="Personas que hablan" if r is not None and r.importada
+            else "Personas, sin contarte")
         self.visor.activar(escuchar=self.estado == PARADO, editar=transcrita)
         poner(self.boton_ajustes, self.estado == PARADO)
         poner(self.boton_cancelar, self.procesando is not None and not self.cancelar.is_set())
@@ -935,6 +947,63 @@ class Aplicacion(ctk.CTk):
         # después el de archivos, que puede estar exportando.
         self.en_hilo(self.audio, lambda: None, lambda _r: self.en_hilo(
             self.archivos, tarea, terminar, fallar))
+
+    # ----------------------------------------------------------------------
+    # Importar
+    # ----------------------------------------------------------------------
+
+    def _activar_soltar(self) -> None:
+        # La ventana de Windows que rodea a la de Tk solo existe ya mostrada.
+        if not self.winfo_ismapped():
+            self.after(100, self._activar_soltar)
+            return
+        try:
+            self.soltar = windows.SoltarArchivos(
+                int(self.wm_frame(), 16),
+                lambda rutas: self.eventos.put(lambda: self.importar_archivos(rutas)))
+        except OSError:
+            log.exception("No se podrán soltar archivos en la ventana")
+
+    def elegir_archivos(self) -> None:
+        tipos = " ".join(f"*{e}" for e in importar.EXTENSIONES)
+        rutas = filedialog.askopenfilenames(
+            parent=self, title="Importar vídeo o audio",
+            filetypes=[("Vídeo o audio", tipos), ("Todos los archivos", "*.*")])
+        if rutas:
+            self.importar_archivos([Path(r) for r in rutas])
+
+    def importar_archivos(self, rutas: list[Path]) -> None:
+        """Crea una reunión por archivo y las pone en la cola de transcripción."""
+        if self._cerrando or not rutas:
+            return
+        raiz = Path(self.cfg.carpeta_reuniones)
+        self.linea.configure(text="Importando…")
+
+        def tarea():
+            hechas, errores = [], []
+            for ruta in rutas:
+                if ruta.is_dir():
+                    errores.append(f"{ruta.name} es una carpeta: suelta los archivos.")
+                    continue
+                try:
+                    hechas.append(importar.importar(raiz, ruta))
+                except flujo.ERRORES as e:
+                    errores.append(str(e))
+            return hechas, errores
+
+        def terminar(resultado) -> None:
+            hechas, errores = resultado
+            if self._cerrando:
+                return
+            self.linea.configure(text=f"Importados: {len(hechas)}." if hechas else "")
+            for carpeta in hechas:
+                self.procesar(carpeta)
+            if hechas:
+                self.refrescar(hechas[-1].name if self.estado == PARADO else None)
+            if errores:
+                messagebox.showwarning(NOMBRE_APP, "\n\n".join(errores), parent=self)
+
+        self.en_hilo(self.archivos, tarea, terminar)
 
     # ----------------------------------------------------------------------
     # Transcripción
@@ -1225,6 +1294,8 @@ class Aplicacion(ctk.CTk):
             return
         if self.atajo is not None:
             self.atajo.detener()
+        if self.soltar is not None:
+            self.soltar.quitar()
         for e in (self.audio, self.trabajo, self.archivos):
             e.shutdown(wait=True)       # deja terminar una exportación a medias
         self.after_cancel(self._tarea)

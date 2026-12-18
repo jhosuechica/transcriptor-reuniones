@@ -8,7 +8,8 @@
 
 Aplicación de escritorio para Windows que graba reuniones de Teams, Zoom, Meet o
 cualquier otro programa, las transcribe en español e inglés y distingue quién habla. El
-resultado se exporta a `.txt`, `.docx` y `.srt`.
+resultado se exporta a `.txt`, `.docx` y `.srt`. También transcribe vídeos y audios
+ya grabados: basta con soltarlos sobre la ventana.
 
 **Todo ocurre en el equipo.** Ningún bot entra en la llamada y el audio no sale
 del ordenador: solo se usa Internet para descargar los modelos, una vez.
@@ -28,12 +29,9 @@ resto de participantes.
 - [Puesta en marcha](#puesta-en-marcha)
 - [Uso de la aplicación](#uso-de-la-aplicación)
 - [Qué archivos genera](#qué-archivos-genera)
-- [Consola y configuración](#consola-y-configuración)
-- [GPU y ejecutable](#gpu-y-ejecutable)
+- [Más documentación](#más-documentación)
 - [Solución de problemas](#solución-de-problemas)
 - [Cómo funciona](#cómo-funciona)
-- [Rendimiento medido](#rendimiento-medido)
-- [Pruebas](#pruebas)
 - [Estructura del repositorio](#estructura-del-repositorio)
 - [Limitaciones conocidas](#limitaciones-conocidas)
 - [Autor](#autor)
@@ -53,12 +51,39 @@ tenerlas en un disco protegido, por ejemplo con BitLocker.
 
 ## Puesta en marcha
 
-**Requisitos:** Windows 11, [Python 3.12](https://www.python.org/downloads/),
-[Git](https://git-scm.com/) y una cuenta gratuita de
-[Hugging Face](https://huggingface.co/join). Todos los comandos son de
-PowerShell.
+**Requisitos:** Windows 11, unos 2 GB libres (5 GB con el modelo `large-v3`) y una
+cuenta gratuita de [Hugging Face](https://huggingface.co/join). La GPU es opcional:
+sin ella todo funciona, más despacio. Los comandos se escriben en **PowerShell**,
+que se abre desde el menú Inicio.
 
-### 1. Instalar
+### 1. Instalar Python 3.12 y Git
+
+Si ya están instalados, se puede saltar este paso. Las versiones de las librerías
+están fijadas y probadas con Python 3.12.
+
+```powershell
+winget install -e --id Python.Python.3.12
+```
+
+```powershell
+winget install -e --id Git.Git
+```
+
+Sin `winget`, también se descargan desde [python.org](https://www.python.org/downloads/)
+y [git-scm.com](https://git-scm.com/). Después hay que **cerrar y abrir de nuevo
+PowerShell** y comprobar que responde `Python 3.12`:
+
+```powershell
+py -3.12 --version
+```
+
+### 2. Descargar el proyecto
+
+Se descarga en Documentos, aunque vale cualquier carpeta:
+
+```powershell
+cd $HOME\Documents
+```
 
 ```powershell
 git clone https://github.com/jhosuechica/transcriptor-reuniones.git
@@ -68,36 +93,42 @@ git clone https://github.com/jhosuechica/transcriptor-reuniones.git
 cd transcriptor-reuniones
 ```
 
-Se crea un entorno aislado para no mezclar las librerías con las del sistema:
+Sin Git, el botón **Code**, **Download ZIP** de GitHub descarga lo mismo. Se
+descomprime y se abre PowerShell en esa carpeta. Todos los pasos siguientes se
+ejecutan desde ella.
+
+### 3. Instalar las librerías
+
+Se crea un entorno aislado, para no mezclar estas librerías con las del sistema:
 
 ```powershell
 py -3.12 -m venv .venv
 ```
 
-La instalación descarga las librerías, entre ellas PyTorch, y tarda unos
-minutos:
+La instalación ocupa unos 1,5 GB, con PyTorch incluido, y tarda varios minutos.
+Debe terminar con `Successfully installed`:
 
 ```powershell
 .\.venv\Scripts\python.exe -m pip install -r requirements.txt
 ```
 
-### 2. Descargar un modelo de transcripción
+### 4. Descargar los modelos
 
-`small` es el más rápido y sirve para empezar en cualquier equipo:
+Los modelos se descargan una sola vez, en la carpeta `modelos` del proyecto.
+`small` (0,5 GB) sirve en cualquier equipo:
 
 ```powershell
 .\.venv\Scripts\python.exe cli.py descargar small
 ```
 
-Con una GPU compatible, `large-v3` da la mejor calidad y ocupa unos 3 GB. También hay `medium` y `large-v3-turbo`:
+Con una GPU compatible, `large-v3` (3,1 GB) da la mejor calidad. También existen
+`medium` y `large-v3-turbo`:
 
 ```powershell
 .\.venv\Scripts\python.exe cli.py descargar large-v3
 ```
 
-### 3. Descargar el modelo que separa las voces
-
-Este modelo es gratuito, pero exige aceptar sus condiciones:
+El modelo que separa las voces es gratuito, pero exige aceptar sus condiciones:
 
 1. Entra en Hugging Face y acepta las condiciones de
    [speaker-diarization-community-1](https://huggingface.co/pyannote/speaker-diarization-community-1).
@@ -109,19 +140,37 @@ Este modelo es gratuito, pero exige aceptar sus condiciones:
 .\.venv\Scripts\python.exe cli.py descargar diarizacion
 ```
 
-El token solo se usa en esa descarga y no se guarda. Después se puede borrar en
-Hugging Face.
+El token solo se usa en esa descarga y no se guarda. Después se puede borrar.
 
-### 4. Abrir la aplicación
+### 5. Abrir la aplicación
 
-Con doble clic en `Transcriptor.bat`, o desde la consola:
+Con doble clic en `Transcriptor.bat`, o desde PowerShell:
 
 ```powershell
 .\Transcriptor.bat
 ```
 
-En **Ajustes**, elige el micrófono y la salida por la que suena la reunión. Si
-se dejan en «Predeterminado de Windows» se usan los del sistema.
+Este comando crea un acceso directo en el escritorio, con su icono:
+
+```powershell
+$a = (New-Object -ComObject WScript.Shell).CreateShortcut("$([Environment]::GetFolderPath('Desktop'))\Transcriptor.lnk"); $a.TargetPath = "$PWD\Transcriptor.bat"; $a.WorkingDirectory = "$PWD"; $a.IconLocation = "$PWD\recursos\icono.ico"; $a.WindowStyle = 7; $a.Save()
+```
+
+La primera vez conviene abrir **Ajustes** y elegir el micrófono y la salida por la
+que suena la reunión, y después pulsar **Probar**.
+
+### Actualizar, llevar a otro equipo y desinstalar
+
+**Actualizar.** Desde la carpeta del proyecto, `git pull` y de nuevo el comando
+de `pip install` del paso 3. Los modelos y las reuniones se conservan.
+
+**Otro equipo sin Python.** Se crea un ejecutable siguiendo
+[docs/GPU-Y-EJECUTABLE.md](docs/GPU-Y-EJECUTABLE.md#crear-el-ejecutable) y se copia
+la carpeta `dist\Transcriptor` **entera**, con los modelos dentro. Allí se abre con
+`Transcriptor.exe`.
+
+**Desinstalar.** Basta con borrar la carpeta del proyecto. Las reuniones siguen en
+`Documents\Reuniones` hasta que se borren a mano.
 
 ---
 
@@ -163,6 +212,20 @@ estima lo que falta de cada paso, y al terminar avisa en la barra de tareas.
 
 Para repetir con otro número de personas, pulsa **Repetir** y responde «No»: se
 separan de nuevo las voces sin volver a transcribir.
+
+### Transcribir un vídeo o un audio
+
+Se **suelta el archivo sobre la ventana**, o se pulsa **Importar vídeo o audio**.
+Se admiten varios a la vez y los formatos habituales: `.mp4`, `.mkv`, `.mov`,
+`.webm`, `.mp3`, `.m4a`, `.wav` y otros.
+
+Cada archivo se convierte en una reunión con su nombre y su fecha, y entra en la
+cola de transcripción. Del vídeo solo se guarda el sonido, en mono a 16 kHz (unos
+115 MB por hora). El original no se copia ni se modifica, y después de la
+transcripción ya no hace falta.
+
+Al no haber micrófono propio, nadie aparece como «Yo» y el campo pasa a llamarse
+**Personas que hablan**: ahí se cuentan todas.
 
 ### Escuchar y corregir
 
@@ -220,20 +283,13 @@ El texto sigue este formato:
 
 ---
 
-## Consola y configuración
+## Más documentación
 
-Todo lo que hace la ventana se puede hacer también por comandos. La lista, junto
-con las claves de `config.json`, está en
-[docs/CONSOLA-Y-CONFIGURACION.md](docs/CONSOLA-Y-CONFIGURACION.md).
-
----
-
-## GPU y ejecutable
-
-Sin GPU la aplicación funciona igual, solo que más despacio y con un modelo
-menor. Para usar una tarjeta AMD o NVIDIA, o para crear un `.exe` que funcione
-sin Python, se siguen los pasos de
-[docs/GPU-Y-EJECUTABLE.md](docs/GPU-Y-EJECUTABLE.md).
+| Documento | Contenido |
+|---|---|
+| [Consola y configuración](docs/CONSOLA-Y-CONFIGURACION.md) | Todos los comandos, las claves de `config.json` y los archivos de cada reunión |
+| [GPU y ejecutable](docs/GPU-Y-EJECUTABLE.md) | Usar una tarjeta AMD o NVIDIA y crear el `.exe` que funciona sin Python |
+| [Cómo funciona](docs/COMO-FUNCIONA.md) | Las etapas del proceso, el rendimiento medido y las pruebas |
 
 ---
 
@@ -264,53 +320,12 @@ micrófono ──► mic.wav ──────► transcripción ────�
 sistema ────► sistema.wav ──► transcripción + separación de voces ┘
 ```
 
-1. **Grabación.** WASAPI captura el micrófono y, en modo *loopback*, lo que suena
-   por los altavoces. Un reloj común coloca cada bloque en su instante: se
-   rellenan los huecos y se corrige la deriva entre dispositivos.
-2. **Transcripción.** faster-whisper procesa cada pista en un proceso aparte,
-   decidiendo el idioma de cada tramo y con marcas de tiempo por palabra.
-3. **Separación de voces.** pyannote analiza solo la pista del sistema, en CPU y
-   con su telemetría desactivada.
-4. **Unión.** Cada palabra recibe un hablante y los cambios de persona se llevan al
-   final de frase más próximo. Se ordenan las dos pistas y se descarta el eco.
-
----
-
-## Rendimiento medido
-
-Equipo: Ryzen 7 5700X, 32 GB de RAM y RX 7600 XT de 16 GB, con Windows 11.
-
-| Medida | Resultado |
-|---|---|
-| `large-v3` en GPU, español e inglés | 1084 s de audio en 199 s: 5,4 veces el tiempo real |
-| `large-v3` en GPU, solo español | 1084 s de audio en 149 s: 7,3 veces el tiempo real |
-| `small` en CPU, ambos idiomas o solo español | 2,5 y 3,4 veces el tiempo real |
-| Palabras correctas alternando idiomas | 117 de 120 con `large-v3` |
-| Separación de voces en CPU | 1084 s de audio en 154 s: 7 veces el tiempo real |
-| Hablante correcto, diálogo sintético de 3 voces | 136 de 144 palabras (94,4 %) |
-| Hablante correcto, reunión real de 4 personas | 1777 de 1811 palabras (98,1 %) |
-
-Salvo la reunión real, son **voces sintéticas y limpias**, con el modelo ya cargado.
-La real es ES2004a del [corpus AMI](https://groups.inf.ed.ac.uk/ami/corpus/): 17
-minutos en inglés con micrófonos de diadema, sin indicar cuántas personas había. De
-ella se transcribe el 85,1 % de las palabras dichas sin solape ni muletillas.
-
-Se vigiló la red durante el proceso completo y no se detectó ninguna conexión.
-
----
-
-## Pruebas
-
-```powershell
-.\.venv\Scripts\python.exe -m unittest discover -s tests
-```
-
-Son 216 y no necesitan modelos, micrófono ni GPU. Cubren la alineación de las
-pistas, los reintentos, la asignación de hablantes, los archivos exportados, el
-reproductor y la ventana, que se abre de verdad con el audio simulado. Durante
-unos segundos aparecen ventanas en pantalla.
-
-La calidad de la transcripción no se prueba de forma automática.
+Cada pista se transcribe por separado y solo la del sistema pasa por la
+separación de voces. En el equipo de pruebas (Ryzen 7 5700X y RX 7600 XT),
+`large-v3` transcribe 5,4 veces más rápido que el tiempo real, y en una reunión
+real de 4 personas el 98,1 % de las palabras se atribuyó a la persona correcta.
+Las etapas, todas las medidas y las 226 pruebas automáticas se detallan en
+[docs/COMO-FUNCIONA.md](docs/COMO-FUNCIONA.md).
 
 ---
 
@@ -324,6 +339,7 @@ La calidad de la transcripción no se prueba de forma automática.
 ├── cli.py                  Los mismos pasos por consola
 ├── flujo.py                Lo que comparten ambas: listar y procesar
 ├── recorder.py             Las dos pistas y su sincronización
+├── importar.py             Saca el sonido de vídeos y audios
 ├── transcriber.py          Whisper, con una escalera de intentos GPU y CPU
 ├── diarizer.py             Separación de voces
 ├── merger.py               Une las pistas y gestiona los nombres
@@ -341,6 +357,7 @@ La calidad de la transcripción no se prueba de forma automática.
 └── docs/
     ├── CONSOLA-Y-CONFIGURACION.md Comandos y claves
     ├── GPU-Y-EJECUTABLE.md Pasos opcionales, fuera del README por extensión
+    ├── COMO-FUNCIONA.md    Etapas, rendimiento medido y pruebas
     └── img/                Capturas, con datos inventados
 ```
 
@@ -353,6 +370,8 @@ La calidad de la transcripción no se prueba de forma automática.
 - **La separación de voces se ha medido con una sola reunión real,** en inglés y
   bien grabada. Encontró 5 personas en lugar de 4; indicar el número lo corrige.
 - **Fallan las intervenciones de una o dos palabras** (11 de 21) y los solapes.
+- **En un vídeo importado todas las voces van juntas.** No hay pista propia, así
+  que quién habla depende solo del reconocimiento de voces.
 - **Nadie puede compartir el micrófono.** Todo lo que entra por él se atribuye a
   quien graba.
 - **Solo español e inglés.** Las partes en otro idioma salen mal. Un cambio de

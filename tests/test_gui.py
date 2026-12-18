@@ -373,6 +373,48 @@ class TestVentana(unittest.TestCase):
         self.assertIn("Listo", self.app.linea.cget("text"))
         self.assertEqual(self.app.boton_nombres.cget("state"), "normal")
 
+    def test_soltar_archivos_los_importa_y_los_pone_en_cola(self):
+        from test_importar import crear_audio, soltar
+
+        origen = crear_audio(self.raiz / "Charla.wav")
+        (self.raiz / "una carpeta").mkdir()
+        (self.raiz / "nota.mp4").write_text("no es un vídeo")
+        self.bombear(lambda: self.app.soltar is not None)
+        with mock.patch.object(self.app, "procesar") as procesar:
+            soltar(self.app.soltar.ventana,
+                   [origen, self.raiz / "una carpeta", self.raiz / "nota.mp4"])
+            self.bombear(lambda: procesar.called and self.msg.showwarning.called)
+        carpeta = procesar.call_args.args[0]
+        self.assertTrue(carpeta.name.endswith("_Charla"))
+        aviso = self.msg.showwarning.call_args.args[1]
+        self.assertIn("una carpeta es una carpeta", aviso)
+        self.assertIn("nota.mp4 no es un vídeo", aviso)
+        r = self.app.seleccion()
+        self.assertEqual((r.carpeta, r.estado), (carpeta, flujo.IMPORTADA))
+        self.assertEqual(self.app.etiqueta_personas.cget("text"), "Personas que hablan")
+        self.app.lista.selection_set(self.demo.name)
+        self.app.update()
+        self.assertEqual(self.app.etiqueta_personas.cget("text"), "Personas, sin contarte")
+
+    def test_importar_con_el_boton(self):
+        from test_importar import crear_audio
+
+        origen = crear_audio(self.raiz / "Clase.wav")
+        vistos = []
+
+        def falso(carpeta, *_a):
+            vistos.append(carpeta)
+            raise proceso.Cancelado
+
+        self.simular_proceso(falso)
+        with mock.patch.object(gui.filedialog, "askopenfilenames",
+                               return_value=(str(origen),)) as dialogo:
+            self.app.boton_importar.invoke()
+        self.assertIn("*.mp4", dialogo.call_args.kwargs["filetypes"][0][1])
+        self.bombear(lambda: vistos and self.app.procesando is None)
+        self.assertTrue(vistos[0].name.endswith("_Clase"))
+        self.msg.showwarning.assert_not_called()
+
     def test_cancelar(self):
         def falso(*a):
             a[-1].wait(5)

@@ -1,4 +1,4 @@
-"""Funciones propias de Windows: atajo global, instancia única y suspensión."""
+"""Funciones propias de Windows: atajo global, soltar archivos, instancia única y suspensión."""
 
 from __future__ import annotations
 
@@ -28,6 +28,20 @@ _kernel32.CloseHandle.argtypes = (wintypes.HANDLE,)
 _kernel32.SetPriorityClass.argtypes = (wintypes.HANDLE, wintypes.DWORD)
 _kernel32.SetThreadExecutionState.argtypes = (wintypes.DWORD,)
 _kernel32.SetThreadExecutionState.restype = wintypes.DWORD
+_LRESULT = ctypes.c_ssize_t
+_PROCEDIMIENTO = ctypes.WINFUNCTYPE(
+    _LRESULT, wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM)
+_user32.SetWindowLongPtrW.argtypes = (wintypes.HWND, ctypes.c_int, ctypes.c_void_p)
+_user32.SetWindowLongPtrW.restype = ctypes.c_void_p
+_user32.CallWindowProcW.argtypes = (
+    ctypes.c_void_p, wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM)
+_user32.CallWindowProcW.restype = _LRESULT
+_user32.ChangeWindowMessageFilterEx.argtypes = (
+    wintypes.HWND, wintypes.UINT, wintypes.DWORD, wintypes.LPVOID)
+_shell32.DragAcceptFiles.argtypes = (wintypes.HWND, wintypes.BOOL)
+_shell32.DragQueryFileW.argtypes = (wintypes.HANDLE, wintypes.UINT, wintypes.LPWSTR, wintypes.UINT)
+_shell32.DragQueryFileW.restype = wintypes.UINT
+_shell32.DragFinish.argtypes = (wintypes.HANDLE,)
 
 WM_HOTKEY, WM_QUIT = 0x0312, 0x0012
 MODIFICADORES = {"alt": 0x1, "ctrl": 0x2, "shift": 0x4}
@@ -36,6 +50,9 @@ YA_REGISTRADO = 1409
 YA_EXISTE = 183
 PRIORIDAD_BAJA = 0x4000         # BELOW_NORMAL_PRIORITY_CLASS
 CONTINUO, SISTEMA_ACTIVO = 0x80000000, 0x1
+WM_DROPFILES, WM_COPYDATA, WM_COPYGLOBALDATA = 0x0233, 0x004A, 0x0049
+GWLP_WNDPROC = -4
+PERMITIR = 1                    # MSGFLT_ALLOW
 
 
 class ErrorPapelera(Exception):
@@ -111,6 +128,57 @@ class Atajo:
                     self._al_pulsar()
         finally:
             _user32.UnregisterHotKey(None, self.ID)
+
+
+def leer_soltados(soltado: int) -> list[Path]:
+    """Rutas de un HDROP de Windows."""
+    rutas = []
+    for i in range(_shell32.DragQueryFileW(soltado, 0xFFFFFFFF, None, 0)):
+        largo = _shell32.DragQueryFileW(soltado, i, None, 0)
+        texto = ctypes.create_unicode_buffer(largo + 1)
+        _shell32.DragQueryFileW(soltado, i, texto, largo + 1)
+        rutas.append(Path(texto.value))
+    return rutas
+
+
+class SoltarArchivos:
+    """Recibe los archivos que se sueltan sobre una ventana.
+
+    Tk no lo trae: se intercepta el mensaje que envía el Explorador. La función
+    se llama en el hilo de la ventana, dentro de su bucle de mensajes, así que
+    debe limitarse a dejar el trabajo para después.
+    """
+
+    def __init__(self, ventana: int, al_soltar: Callable[[list[Path]], None]):
+        self.ventana = ventana
+        self._al_soltar = al_soltar
+        # Hay que conservar la referencia: si se libera, Windows llamaría a la nada.
+        self._procedimiento = _PROCEDIMIENTO(self._recibir)
+        self._anterior = _user32.SetWindowLongPtrW(
+            ventana, GWLP_WNDPROC, ctypes.cast(self._procedimiento, ctypes.c_void_p))
+        if not self._anterior:
+            raise OSError(f"No se pudo preparar la ventana (error {ctypes.get_last_error()})")
+        # Si la aplicación se abre como administrador, Windows bloquea estos mensajes.
+        for mensaje in (WM_DROPFILES, WM_COPYDATA, WM_COPYGLOBALDATA):
+            _user32.ChangeWindowMessageFilterEx(ventana, mensaje, PERMITIR, None)
+        _shell32.DragAcceptFiles(ventana, True)
+
+    def _recibir(self, hwnd, mensaje, wparam, lparam):
+        if mensaje == WM_DROPFILES:
+            try:
+                self._al_soltar(leer_soltados(wparam))
+            except Exception:   # noqa: BLE001 - una excepción aquí cerraría la ventana
+                log.exception("Error al recibir archivos")
+            finally:
+                _shell32.DragFinish(wparam)
+            return 0
+        return _user32.CallWindowProcW(self._anterior, hwnd, mensaje, wparam, lparam)
+
+    def quitar(self) -> None:
+        if self._anterior:
+            _shell32.DragAcceptFiles(self.ventana, False)
+            _user32.SetWindowLongPtrW(self.ventana, GWLP_WNDPROC, self._anterior)
+            self._anterior = None
 
 
 class InstanciaUnica:

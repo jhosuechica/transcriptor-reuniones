@@ -16,6 +16,9 @@ carpeta, se usa la última grabación.
 | `cli.py procesar` | Transcribe, separa voces, une y exporta |
 | `cli.py procesar --hablantes 3` | Igual, indicando las personas |
 | `cli.py procesar --idioma es` | Transcribe de nuevo en un solo idioma |
+| `cli.py importar video.mp4` | Crea una reunión con el sonido del archivo y la procesa |
+| `cli.py importar a.mp4 b.mp3 --hablantes 2` | Varios archivos, indicando cuántas personas hablan |
+| `cli.py importar video.mp4 --sin-procesar` | Solo crea la reunión |
 | `cli.py renombrar` | Pregunta los nombres; con `h1=Ana` cambia uno directamente |
 | `cli.py exportar` | Vuelve a crear los tres archivos |
 
@@ -61,3 +64,6 @@ Cada reunión tiene su carpeta en `Documents\Reuniones`:
 ├── transcripcion.docx
 └── transcripcion.srt
 ```
+
+Una reunión importada de un vídeo o un audio no tiene `mic.wav`. Su `sesion.json`
+guarda la ruta del archivo original, del que se extrae `sistema.wav` al procesarla.

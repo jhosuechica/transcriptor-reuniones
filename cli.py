@@ -6,6 +6,7 @@
     python cli.py descargar small | diarizacion
     python cli.py transcribir [carpeta o wav] [--modelo small] [--dispositivo cpu]
     python cli.py procesar [carpeta] [--hablantes 3]
+    python cli.py importar video.mp4 [audio.mp3 ...] [--hablantes 3] [--sin-procesar]
     python cli.py renombrar [h1=Ana "Hablante 2=Luis"] [--carpeta ruta]
     python cli.py exportar [carpeta]
 """
@@ -27,6 +28,7 @@ import config
 import diarizer
 import exporter
 import flujo
+import importar
 import merger
 import transcriber
 from recorder import (
@@ -142,6 +144,9 @@ def _ultima_carpeta(cfg: config.Config) -> Path:
 
 def cmd_verificar(cfg: config.Config, args) -> int:
     carpeta = Path(args.carpeta) if args.carpeta else _ultima_carpeta(cfg)
+    if flujo.es_importada(carpeta):
+        raise ErrorGrabacion("Esta reunión se importó de un archivo: verificar solo revisa "
+                             "las dos pistas de una grabación.")
     print(f"Carpeta: {carpeta}\n")
     pistas = {n: _leer_wav(carpeta / f"{n}.wav") for n in ("mic", "sistema")}
     correcto = True
@@ -200,7 +205,7 @@ def cmd_descargar(_cfg: config.Config, args) -> int:
 
 def cmd_transcribir(cfg: config.Config, args) -> int:
     ruta = Path(args.ruta) if args.ruta else _ultima_carpeta(cfg)
-    rutas = [ruta / "mic.wav", ruta / "sistema.wav"] if ruta.is_dir() else [ruta]
+    rutas = flujo.pistas(ruta) if ruta.is_dir() else [ruta]
     cfg.modelo = args.modelo or cfg.modelo
     cfg.dispositivo = args.dispositivo or cfg.dispositivo
     cfg.idioma = args.idioma or cfg.idioma
@@ -254,6 +259,21 @@ def cmd_procesar(cfg: config.Config, args) -> int:
     if len(t.hablantes) > 1:
         print(f"\nPara poner nombres: {config.comando('renombrar')}")
     return 1 if p.incompleto else 0
+
+
+def cmd_importar(cfg: config.Config, args) -> int:
+    raiz = Path(cfg.carpeta_reuniones)
+    carpetas = []
+    for archivo in args.archivos:
+        carpetas.append(importar.importar(raiz, Path(archivo)))
+        print(f"Importado {archivo} en {carpetas[-1]}")
+    if args.sin_procesar:
+        return 0
+    codigo = 0
+    for c in carpetas:
+        args.carpeta = str(c)
+        codigo = max(codigo, cmd_procesar(cfg, args))
+    return codigo
 
 
 def _mostrar_exportacion(e: exporter.Exportacion) -> None:
@@ -345,6 +365,13 @@ def main() -> int:
     p.add_argument("--idioma", choices=transcriber.IDIOMAS, help="auto: español e inglés")
     p.add_argument("--retranscribir", action="store_true")
     p.set_defaults(func=cmd_procesar)
+    p = sub.add_parser("importar", help="crea una reunión con el sonido de un vídeo o audio")
+    p.add_argument("archivos", nargs="+", help="vídeos o audios; el original no se modifica")
+    p.add_argument("--hablantes", type=int, help="personas que hablan en el archivo")
+    p.add_argument("--modelo", choices=("auto", *transcriber.MODELOS))
+    p.add_argument("--idioma", choices=transcriber.IDIOMAS, help="auto: español e inglés")
+    p.add_argument("--sin-procesar", action="store_true", help="solo crea la reunión")
+    p.set_defaults(func=cmd_importar, retranscribir=False)
     p = sub.add_parser("renombrar", help="pone nombre a los hablantes")
     p.add_argument("cambios", nargs="*", help="h1=Ana; sin nada, los pregunta uno a uno")
     p.add_argument("--carpeta", help="por defecto, la última grabación")

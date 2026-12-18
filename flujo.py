@@ -15,6 +15,7 @@ from pathlib import Path
 
 import diarizer
 import exporter
+import importar
 import merger
 import reproductor
 import transcriber
@@ -28,10 +29,11 @@ log = logging.getLogger(__name__)
 ERRORES = (
     ErrorGrabacion, transcriber.ErrorTranscripcion, diarizer.ErrorDiarizacion,
     merger.ErrorUnion, exporter.ErrorExportacion, reproductor.ErrorReproduccion,
-    ErrorPapelera,
+    ErrorPapelera, importar.ErrorImportacion,
 )
 
 GRABADA, TRANSCRITA, INTERRUMPIDA = "Grabada", "Transcrita", "Interrumpida"
+IMPORTADA = "Importada"
 
 
 @dataclass
@@ -41,6 +43,8 @@ class Reunion:
     inicio: datetime | None
     duracion: float
     estado: str
+    # Viene de un vídeo o audio: una sola pista, sin micrófono propio.
+    importada: bool = False
 
 
 @dataclass
@@ -69,27 +73,53 @@ def _duracion(wav: Path) -> float:
         return 0.0
 
 
+def es_importada(carpeta: Path, sesion: dict | None = None) -> bool:
+    return not (carpeta / "mic.wav").exists() and "origen" in (
+        leer_sesion(carpeta) if sesion is None else sesion)
+
+
+def pistas(carpeta: Path) -> list[Path]:
+    """Las grabadas tienen micrófono y sistema; las importadas, solo sistema."""
+    if es_importada(carpeta):
+        return [carpeta / "sistema.wav"]
+    return [carpeta / "mic.wav", carpeta / "sistema.wav"]
+
+
+def _numero(x) -> float:
+    return float(x) if isinstance(x, (int, float)) and x > 0 else 0.0
+
+
 def listar(raiz: Path) -> list[Reunion]:
     """Reuniones de la carpeta, de la más reciente a la más antigua."""
     reuniones = []
     try:
-        carpetas = [c for c in raiz.iterdir() if (c / "mic.wav").exists()]
+        carpetas = [c for c in raiz.iterdir()
+                    if (c / "mic.wav").exists() or (c / "sesion.json").exists()]
     except FileNotFoundError:
         return []       # todavía no se ha grabado nada
     except OSError as e:
         raise ErrorGrabacion(f"No se puede leer {raiz}: {e}") from e
     for c in carpetas:
         s = leer_sesion(c)
+        importada = es_importada(c, s)
+        if not importada and not (c / "mic.wav").exists():
+            continue
         try:
             inicio = datetime.fromisoformat(s["inicio"])
         except (KeyError, TypeError, ValueError):
             inicio = None
         if (c / "transcripcion.json").exists():
             estado = TRANSCRITA
+        elif importada:
+            estado = IMPORTADA
         else:
             estado = GRABADA if s.get("terminada") else INTERRUMPIDA
+        if importada:
+            duracion = _duracion(c / "sistema.wav") or _numero(s.get("duracion"))
+        else:
+            duracion = _duracion(c / "mic.wav")
         reuniones.append(Reunion(
-            c, str(s.get("titulo") or c.name), inicio, _duracion(c / "mic.wav"), estado,
+            c, str(s.get("titulo") or c.name), inicio, duracion, estado, importada,
         ))
     # El nombre de la carpeta empieza por la fecha.
     return sorted(reuniones, key=lambda r: r.carpeta.name, reverse=True)
@@ -157,12 +187,16 @@ def procesar(
     cancelar: threading.Event | None = None,
 ) -> Procesado:
     """Transcribe, separa hablantes, une las pistas y exporta."""
-    wavs = [carpeta / "mic.wav", carpeta / "sistema.wav"]
+    # Se valida antes de empezar, para no fallar tras una larga espera.
+    diarizer.comprobar(hablantes)
+    sesion = leer_sesion(carpeta)
+    importada = es_importada(carpeta, sesion)
+    wavs = pistas(carpeta)
+    if importada and not wavs[0].exists():
+        importar.extraer(Path(sesion["origen"]), wavs[0], al_estado, al_progreso, cancelar)
     for w in wavs:
         if not w.exists():
             raise transcriber.ErrorTranscripcion(f"No existe {w}")
-    # Se valida antes de empezar, para no fallar tras una larga espera.
-    diarizer.comprobar(hablantes)
 
     # Permite repetir con otro número de hablantes sin volver a transcribir.
     previos = [transcriber.cargar_resultado(w) for w in wavs]
@@ -174,18 +208,21 @@ def procesar(
         resultados = previos
         al_estado("Se reutiliza la transcripción anterior")
 
+    if importada:
+        # Sin micrófono propio, nadie es «Yo».
+        resultados = [transcriber.Resultado("mic.wav", 0.0, "", "", "", 0.0, []), *resultados]
+    sistema = wavs[-1]
     fallo = None
     try:
-        d = diarizer.diarizar(wavs[1], hablantes, al_estado, al_progreso, cancelar)
-        diarizer.guardar(d, wavs[1])
+        d = diarizer.diarizar(sistema, hablantes, al_estado, al_progreso, cancelar)
+        diarizer.guardar(d, sistema)
     except diarizer.ErrorDiarizacion as e:
         # La transcripción ya está hecha: se conserva con un único hablante.
         d, fallo = diarizer.Diarizacion(), f"{e} Se usa un solo hablante."
 
-    sesion = leer_sesion(carpeta)
     t = merger.unir(
         *resultados, d.turnos, sesion.get("titulo") or carpeta.name,
-        sesion.get("inicio") or "", cfg.nombre_usuario,
+        sesion.get("inicio") or "", cfg.nombre_usuario, con_usuario=not importada,
     )
     if fallo:
         t.avisos.append(fallo)

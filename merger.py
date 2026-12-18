@@ -270,6 +270,7 @@ def unir(
     titulo: str,
     inicio: str,
     nombre_usuario: str,
+    con_usuario: bool = True,
 ) -> Transcripcion:
     avisos: list[str] = []
     p_sis = _palabras(sistema)
@@ -290,7 +291,7 @@ def unir(
     ids: dict[str, str] = {}
     for h, _ in f_sis:
         ids.setdefault(h, f"h{len(ids) + 1}")
-    hablantes = {ID_USUARIO: nombre_usuario}
+    hablantes = {ID_USUARIO: nombre_usuario} if con_usuario or f_mic else {}
     hablantes.update({i: f"Hablante {i[1:]}" for i in ids.values()})
 
     intervenciones = juntar(f_mic + [(ids[h], f) for h, f in f_sis])
@@ -350,7 +351,7 @@ def heredar_nombres(nueva: Transcripcion, anterior: Transcripcion) -> list[str]:
     Los identificadores pueden cambiar entre pasadas, así que se comparan los
     tiempos. Solo se hereda si las dos voces coinciden casi por completo.
     """
-    if anterior.hablantes.get(ID_USUARIO, "Yo") != "Yo":
+    if ID_USUARIO in nueva.hablantes and anterior.hablantes.get(ID_USUARIO, "Yo") != "Yo":
         nueva.hablantes[ID_USUARIO] = anterior.hablantes[ID_USUARIO]
 
     def tramos(t: Transcripcion) -> dict[str, list[Frase]]:
