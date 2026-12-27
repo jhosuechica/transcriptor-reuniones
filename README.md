@@ -12,7 +12,8 @@ resultado se exporta a `.txt`, `.docx` y `.srt`. También transcribe vídeos y a
 ya grabados: basta con soltarlos sobre la ventana.
 
 **Todo ocurre en el equipo.** Ningún bot entra en la llamada y el audio no sale
-del ordenador: solo se usa Internet para descargar los modelos, una vez.
+del ordenador: solo se usa Internet para descargar los modelos, una vez. La única
+excepción es opcional: el [análisis con Claude Code](#analizar-reuniones-con-claude-code).
 
 La idea que lo articula es grabar **dos pistas separadas y sincronizadas**, el
 micrófono por un lado y el sonido del equipo por otro. Así se sabe con certeza
@@ -28,6 +29,7 @@ resto de participantes.
 - [Antes de grabar: consentimiento](#antes-de-grabar-consentimiento)
 - [Puesta en marcha](#puesta-en-marcha)
 - [Uso de la aplicación](#uso-de-la-aplicación)
+- [Analizar reuniones con Claude Code](#analizar-reuniones-con-claude-code)
 - [Qué archivos genera](#qué-archivos-genera)
 - [Más documentación](#más-documentación)
 - [Solución de problemas](#solución-de-problemas)
@@ -268,6 +270,29 @@ editó a mano, esa versión se conserva como `transcripcion (editado fecha)`.
 
 ---
 
+## Analizar reuniones con Claude Code
+
+De forma opcional, [Claude Code](https://code.claude.com/docs) puede manejar el
+transcriptor y entregar un reporte con el resumen, los acuerdos y las tareas, cada uno
+con su minuto. El repositorio incluye la skill `analizar-video`, que le enseña a hacerlo.
+
+1. Completa la [puesta en marcha](#puesta-en-marcha) e instala Claude Code.
+2. Abre Claude Code en la carpeta del proyecto: la skill se carga sola.
+3. Escribe el comando con la ruta del archivo y, si se sabe, cuántas personas hablan:
+
+```
+/analizar-video C:\Videos\reunion.mp4, hablan 3 personas
+```
+
+La transcripción sigue en segundo plano y el reporte llega al terminar. También sirve
+para reuniones ya grabadas («resume la reunión Planificación») y para traducir.
+
+**El audio no sale del equipo, pero el texto de la transcripción se envía a Anthropic**
+para analizarlo. Cómo usarla desde cualquier carpeta, consejos y límites:
+[docs/CLAUDE-CODE.md](docs/CLAUDE-CODE.md).
+
+---
+
 ## Qué archivos genera
 
 Cada reunión tiene su carpeta en `Documents\Reuniones`, con el audio de las dos
@@ -288,6 +313,7 @@ El texto sigue este formato:
 | Documento | Contenido |
 |---|---|
 | [Consola y configuración](docs/CONSOLA-Y-CONFIGURACION.md) | Todos los comandos, las claves de `config.json` y los archivos de cada reunión |
+| [Claude Code](docs/CLAUDE-CODE.md) | Instalar la skill, ejemplos, consejos y límites |
 | [GPU y ejecutable](docs/GPU-Y-EJECUTABLE.md) | Usar una tarjeta AMD o NVIDIA y crear el `.exe` que funciona sin Python |
 | [Cómo funciona](docs/COMO-FUNCIONA.md) | Las etapas del proceso, el rendimiento medido y las pruebas |
 
@@ -353,9 +379,11 @@ Las etapas, todas las medidas y las 226 pruebas automáticas se detallan en
 ├── Transcriptor.bat        Abre la aplicación sin consola
 ├── requirements*.txt       Versiones fijadas: base, GPU AMD y ejecutable
 ├── recursos/               Icono
+├── .claude/skills/         Instrucciones para que Claude Code use el transcriptor
 ├── tests/                  Una suite por módulo principal
 └── docs/
     ├── CONSOLA-Y-CONFIGURACION.md Comandos y claves
+    ├── CLAUDE-CODE.md      Uso de la skill, con sus consejos y límites
     ├── GPU-Y-EJECUTABLE.md Pasos opcionales, fuera del README por extensión
     ├── COMO-FUNCIONA.md    Etapas, rendimiento medido y pruebas
     └── img/                Capturas, con datos inventados
